@@ -2,44 +2,390 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <title>Title</title>
-    <link rel="stylesheet" href="{{ url_for('static',filename='admin.css')}}">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Admin Dashboard | Lost &amp; Found Portal</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='admin.css') }}">
 </head>
 <body>
+    <header class="admin-header">
+        <div>
+            <p class="eyebrow">Lost &amp; Found Portal</p>
+            <h1>Admin dashboard</h1>
+            <p class="welcome">Review submitted reports and manage their publication status.</p>
+        </div>
+        <nav class="admin-nav" aria-label="Administrator navigation">
+            <span>Signed in as {{ session.get('adminName', 'Administrator') }}</span>
+            <a href="#claims">Claims</a>
+            <a href="#removal-requests">Removal Requests</a>
+            <a href="#founders">Found Item Submissions</a>
+            <a href="{{ url_for('logout') }}">Log out</a>
+        </nav>
+    </header>
 
-    {% with messages = get_flashed_messages(with_categories=true) %}
-        {% if messages %}
-            <div class="flash-messages">
-                {% for category, msg in messages %}
-                    <div class="flash {{ category }}">{{ msg }}</div>
-                {% endfor %}
+    <main class="admin-main">
+        {% with messages = get_flashed_messages(with_categories=true) %}
+            {% if messages %}
+                <div class="flash-messages" role="status">
+                    {% for category, msg in messages %}
+                        <div class="flash {{ category }}">{{ msg }}</div>
+                    {% endfor %}
+                </div>
+            {% endif %}
+        {% endwith %}
+
+        <section class="stats-grid" aria-label="Item report summary">
+            <article class="stat-card stat-total">
+                <p>Total items</p>
+                <strong>{{ totals.total_items }}</strong>
+            </article>
+            <article class="stat-card stat-pending">
+                <p>Pending approvals</p>
+                <strong>{{ totals.pending_approvals }}</strong>
+            </article>
+            <article class="stat-card stat-approved">
+                <p>Approved</p>
+                <strong>{{ totals.approved_items }}</strong>
+            </article>
+            <article class="stat-card stat-rejected">
+                <p>Rejected</p>
+                <strong>{{ totals.rejected_items }}</strong>
+            </article>
+            <article class="stat-card stat-claimed">
+                <p title="Distinct items with a completed claim">Claimed</p>
+                <strong>{{ totals.claimed_items }}</strong>
+            </article>
+        </section>
+
+        <section class="reports-section" aria-labelledby="reports-heading">
+            <div class="section-heading">
+                <div>
+                    <p class="eyebrow">Reports</p>
+                    <h2 id="reports-heading">
+                        {% if approval_status == 'pending' %}Pending approvals{% else %}Submitted items{% endif %}
+                    </h2>
+                </div>
+                <a class="pending-link" href="{{ url_for('admin', approval_status='pending') }}">
+                    Review pending ({{ totals.pending_approvals }})
+                </a>
             </div>
-        {% endif %}
-    {% endwith %}
 
-    <div class="stats-container">
-        <div class="stat-card">
-            <h2>{{ users }}</h2>
-            <p>Users</p>
-        </div>
+            <form class="filter-form" action="{{ url_for('admin') }}" method="get">
+                <label class="search-field">
+                    <span>Search reports</span>
+                    <input type="search" name="search" value="{{ search }}" maxlength="100"
+                           placeholder="Item, description, location, contact, or reporter">
+                </label>
+                <label>
+                    <span>Approval</span>
+                    <select name="approval_status">
+                        <option value="" {% if not approval_status %}selected{% endif %}>All statuses</option>
+                        <option value="pending" {% if approval_status == 'pending' %}selected{% endif %}>Pending</option>
+                        <option value="approved" {% if approval_status == 'approved' %}selected{% endif %}>Approved</option>
+                        <option value="rejected" {% if approval_status == 'rejected' %}selected{% endif %}>Rejected</option>
+                    </select>
+                </label>
+                <label>
+                    <span>Report type</span>
+                    <select name="item_type">
+                        <option value="" {% if not item_type %}selected{% endif %}>Lost and found</option>
+                        <option value="lost" {% if item_type == 'lost' %}selected{% endif %}>Lost</option>
+                        <option value="found" {% if item_type == 'found' %}selected{% endif %}>Found</option>
+                        <option value="clamied" {% if item_type == 'clamied' %}selected{% endif %}>Claimed</option>
+                    </select>
+                </label>
+                <div class="filter-actions">
+                    <button class="button button-primary" type="submit">Search</button>
+                    <a class="button button-secondary" href="{{ url_for('admin') }}">Clear</a>
+                </div>
+            </form>
 
-        <div class="stat-card">
-            <h2>{{ lost_count }}</h2>
-            <p>Lost Items</p>
-        </div>
+            {% if items %}
+                <div class="item-list">
+                    {% for item in items %}
+                        <article class="item-card">
+                            {% if item.image_location %}
+                                <img class="item-image"
+                                     src="{{ url_for('static', filename=item.image_location) }}"
+                                     alt="Image uploaded for {{ item.item_name }}"
+                                     onerror="this.hidden=true; this.nextElementSibling.hidden=false">
+                                <div class="item-image image-placeholder" hidden>Image unavailable</div>
+                            {% else %}
+                                <div class="item-image image-placeholder" aria-label="No image uploaded">No image</div>
+                            {% endif %}
 
-        <div class="stat-card">
-            <h2>{{ found_count }}</h2>
-            <p>Found Items</p>
-        </div>
+                            <div class="item-content">
+                                <div class="item-title-row">
+                                    <div>
+                                        <h3>{{ item.item_name }}</h3>
+                                        <p class="reporter">
+                                            Submitted by {{ item.reporter_name or 'Unknown user' }}
+                                            {% if item.reporter_username %}(@{{ item.reporter_username }}){% endif %}
+                                        </p>
+                                    </div>
+                                    <div class="badges">
+                                        <span class="badge badge-{{ item.approval_status }}">{{ item.approval_status|title }}</span>
+                                        <span class="badge badge-type-{% if item.status == 'clamied' %}claimed{% else %}{{ item.status }}{% endif %}">
+                                            {% if item.status == 'clamied' %}Claimed{% else %}{{ item.status|title }}{% endif %}
+                                        </span>
+                                    </div>
+                                </div>
 
-        <div class="stat-card">
-            <h2>{{ items|length }}</h2>
-            <p>Total Reports</p>
-        </div>
-    </div>
+                                <p class="item-description">{{ item.item_description or 'No public description provided.' }}</p>
+                                <dl class="item-details">
+                                    <div><dt>Location</dt><dd>{{ item.location or 'Not provided' }}</dd></div>
+                                    <div><dt>Reported date</dt><dd>{{ item.date or 'Not provided' }}</dd></div>
+                                    <div><dt>Contact</dt><dd>{{ item.mobile_number or 'Not provided' }}</dd></div>
+                                    <div>
+                                        <dt>Claim status</dt>
+                                        <dd>
+                                            {% if item.claim_statuses %}
+                                                {% for claim_status in item.claim_statuses.split(', ') %}
+                                                    <span class="badge badge-claim-{{ claim_status }}">{{ claim_status|title }}</span>
+                                                {% endfor %}
+                                            {% else %}
+                                                No claims
+                                            {% endif %}
+                                        </dd>
+                                    </div>
+                                </dl>
+                                <details class="verification-details">
+                                    <summary>Administrator verification details</summary>
+                                    <p>{{ item.verification_description or 'No verification details provided.' }}</p>
+                                </details>
 
+                                {% if item.approval_status == 'pending' %}
+                                    <div class="review-actions">
+                                        <form action="{{ url_for('review_item', item_id=item.id, action='approve') }}" method="post">
+                                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                            <input type="hidden" name="search" value="{{ search }}">
+                                            <input type="hidden" name="approval_status" value="{{ approval_status }}">
+                                            <input type="hidden" name="item_type" value="{{ item_type }}">
+                                            <button class="button button-approve" type="submit">Approve</button>
+                                        </form>
+                                        <form action="{{ url_for('review_item', item_id=item.id, action='reject') }}" method="post"
+                                              onsubmit="return confirm('Reject this item report?');">
+                                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                            <input type="hidden" name="search" value="{{ search }}">
+                                            <input type="hidden" name="approval_status" value="{{ approval_status }}">
+                                            <input type="hidden" name="item_type" value="{{ item_type }}">
+                                            <button class="button button-reject" type="submit">Reject</button>
+                                        </form>
+                                    </div>
+                                {% endif %}
+                            </div>
+                        </article>
+                    {% endfor %}
+                </div>
+            {% else %}
+                <div class="empty-state">
+                    {% if search or approval_status or item_type %}
+                        <h3>No matching reports</h3>
+                        <p>Try changing your search or filters.</p>
+                    {% else %}
+                        <h3>No submitted items yet</h3>
+                        <p>New item reports will appear here for review.</p>
+                    {% endif %}
+                </div>
+            {% endif %}
+        </section>
 
+        <section class="reports-section" id="claims" aria-labelledby="claims-heading">
+            <div class="section-heading">
+                <div>
+                    <p class="eyebrow">Ownership requests</p>
+                    <h2 id="claims-heading">Claims management</h2>
+                </div>
+                <a class="pending-link" href="{{ url_for('admin', claim_status='pending', _anchor='claims') }}">Review pending claims</a>
+            </div>
+            <form class="filter-form claim-filter-form" action="{{ url_for('admin') }}#claims" method="get">
+                <label class="search-field">
+                    <span>Search claims</span>
+                    <input type="search" name="claim_search" value="{{ claim_search }}" maxlength="100" placeholder="Item or claimant">
+                </label>
+                <label>
+                    <span>Claim status</span>
+                    <select name="claim_status">
+                        <option value="" {% if not claim_status %}selected{% endif %}>All claims</option>
+                        <option value="pending" {% if claim_status == 'pending' %}selected{% endif %}>Pending</option>
+                        <option value="approved" {% if claim_status == 'approved' %}selected{% endif %}>Approved</option>
+                        <option value="rejected" {% if claim_status == 'rejected' %}selected{% endif %}>Rejected</option>
+                        <option value="claimed" {% if claim_status == 'claimed' %}selected{% endif %}>Legacy claimed</option>
+                    </select>
+                </label>
+                <div class="filter-actions">
+                    <button class="button button-primary" type="submit">Filter</button>
+                    <a class="button button-secondary" href="{{ url_for('admin', _anchor='claims') }}">Clear</a>
+                </div>
+            </form>
 
+            {% if claims %}
+                <div class="claim-list">
+                    {% for claim in claims %}
+                        <article class="claim-card">
+                            <div class="claim-heading">
+                                <div>
+                                    <h3>Claim #{{ claim.claim_id }} — {{ claim.item_name or 'Item unavailable' }}</h3>
+                                    <p>Submitted {{ claim.created_at }}</p>
+                                </div>
+                                <span class="badge badge-claim-{{ claim.claim_status }}">{{ claim.claim_status|title }}</span>
+                            </div>
+                            <dl class="item-details claim-details">
+                                <div><dt>Claimant</dt><dd>{{ claim.claimant_name or 'Unknown user' }}{% if claim.claimant_username %} (@{{ claim.claimant_username }}){% endif %} · ID {{ claim.claimant_id }}</dd></div>
+                                <div><dt>Item</dt><dd>{{ claim.item_name or 'Unavailable' }} · ID {{ claim.item_id }}</dd></div>
+                                <div><dt>Item status</dt><dd>{{ claim.item_status or 'Unknown' }} · {{ claim.item_approval_status or 'Unknown approval' }}</dd></div>
+                                <div><dt>Location / reported date</dt><dd>{{ claim.location or 'Not provided' }} · {{ claim.item_date or 'Not provided' }}</dd></div>
+                                <div><dt>Item description</dt><dd>{{ claim.item_description or 'No description provided.' }}</dd></div>
+                            </dl>
+                            <details class="verification-details">
+                                <summary>Ownership description</summary>
+                                <p>{{ claim.proof_description or 'No description provided.' }}</p>
+                            </details>
+                            <div class="claim-actions">
+                                {% if claim.proof_file %}
+                                    <a class="button button-secondary" href="{{ url_for('view_claim_proof', claim_id=claim.claim_id) }}" target="_blank" rel="noopener">View proof</a>
+                                {% else %}
+                                    <span class="claim-no-file">No attachment provided</span>
+                                {% endif %}
+                                {% if claim.claim_status == 'pending' %}
+                                    <form action="{{ url_for('review_claim', claim_id=claim.claim_id, action='approve') }}" method="post">
+                                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                        <input type="hidden" name="claim_status" value="{{ claim_status }}">
+                                        <button class="button button-approve" type="submit">Approve</button>
+                                    </form>
+                                    <form action="{{ url_for('review_claim', claim_id=claim.claim_id, action='reject') }}" method="post" onsubmit="return confirm('Reject this claim?');">
+                                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                        <input type="hidden" name="claim_status" value="{{ claim_status }}">
+                                        <button class="button button-reject" type="submit">Reject</button>
+                                    </form>
+                                {% endif %}
+                            </div>
+                        </article>
+                    {% endfor %}
+                </div>
+            {% else %}
+                <div class="empty-state"><h3>No matching claims</h3><p>Submitted claims will appear here.</p></div>
+            {% endif %}
+        </section>
+
+        <section class="reports-section" id="removal-requests" aria-labelledby="removal-heading">
+            <div class="section-heading">
+                <div>
+                    <p class="eyebrow">Report management</p>
+                    <h2 id="removal-heading">Removal Requests</h2>
+                </div>
+            </div>
+            {% if removal_requests %}
+                <div class="claim-list">
+                    {% for request in removal_requests %}
+                        <article class="claim-card">
+                            <div class="claim-heading">
+                                <div>
+                                    <h3>Report #{{ request.report_id }} — {{ request.item_name }}</h3>
+                                    <p>Requested by {{ request.requester_name or 'Unknown user' }}{% if request.requester_username %} (@{{ request.requester_username }}){% endif %}</p>
+                                </div>
+                                <span class="badge badge-claim-pending">Pending</span>
+                            </div>
+                            <dl class="item-details claim-details">
+                                <div><dt>Type</dt><dd>{{ request.status|title }}</dd></div>
+                                <div><dt>Location</dt><dd>{{ request.location or 'Not provided' }}</dd></div>
+                                <div><dt>Report date</dt><dd>{{ request.date or 'Not provided' }}</dd></div>
+                                <div><dt>Approval</dt><dd>{{ request.approval_status|title }}</dd></div>
+                            </dl>
+                            <details class="verification-details" open>
+                                <summary>Removal reason</summary>
+                                <p>{{ request.removal_request_reason }}</p>
+                            </details>
+                            <div class="claim-actions">
+                                <form action="{{ url_for('review_removal', report_id=request.report_id, action='approve') }}" method="post">
+                                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                    <button class="button button-approve" type="submit">Approve</button>
+                                </form>
+                                <form action="{{ url_for('review_removal', report_id=request.report_id, action='reject') }}" method="post" onsubmit="return confirm('Reject this removal request?');">
+                                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                    <button class="button button-reject" type="submit">Reject</button>
+                                </form>
+                            </div>
+                        </article>
+                    {% endfor %}
+                </div>
+            {% else %}
+                <div class="empty-state"><h3>No pending removal requests</h3></div>
+            {% endif %}
+        </section>
+
+        <section class="reports-section" id="founders" aria-labelledby="founders-heading">
+            <div class="section-heading">
+                <div>
+                    <p class="eyebrow">Found-item reports</p>
+                    <h2 id="founders-heading">I Found This Item submissions</h2>
+                </div>
+                <a class="pending-link" href="{{ url_for('admin', founder_status='pending', _anchor='founders') }}">Review pending submissions</a>
+            </div>
+            <form class="filter-form" action="{{ url_for('admin') }}#founders" method="get">
+                <label>
+                    <span>Submission status</span>
+                    <select name="founder_status">
+                        <option value="" {% if not founder_status %}selected{% endif %}>All submissions</option>
+                        <option value="pending" {% if founder_status == 'pending' %}selected{% endif %}>Pending</option>
+                        <option value="approved" {% if founder_status == 'approved' %}selected{% endif %}>Approved</option>
+                        <option value="rejected" {% if founder_status == 'rejected' %}selected{% endif %}>Rejected</option>
+                    </select>
+                </label>
+                <div class="filter-actions">
+                    <button class="button button-primary" type="submit">Filter</button>
+                    <a class="button button-secondary" href="{{ url_for('admin', _anchor='founders') }}">Clear</a>
+                </div>
+            </form>
+            {% if founders %}
+                <div class="claim-list">
+                    {% for founder in founders %}
+                        <article class="claim-card">
+                            <div class="claim-heading">
+                                <div>
+                                    <h3>Submission #{{ founder.founder_id }} — {{ founder.item_name or 'Item unavailable' }}</h3>
+                                    <p>Submitted {{ founder.created_at }}</p>
+                                </div>
+                                {% if founder.status in ('reported','pending') %}
+                                    <span class="badge badge-claim-pending">Pending Review</span>
+                                {% elif founder.status in ('matched','returned','approved') %}
+                                    <span class="badge badge-claim-approved">Approved</span>
+                                {% else %}
+                                    <span class="badge badge-claim-rejected">Rejected</span>
+                                {% endif %}
+                            </div>
+                            <dl class="item-details claim-details">
+                                <div><dt>Submitting user</dt><dd>{{ founder.founder_name or 'Unknown user' }}{% if founder.founder_username %} (@{{ founder.founder_username }}){% endif %} · ID {{ founder.submitting_user_id }}</dd></div>
+                                <div><dt>Item</dt><dd>{{ founder.item_name or 'Unavailable' }} · ID {{ founder.item_id }}</dd></div>
+                                <div><dt>Item status</dt><dd>{{ founder.item_status|title }} · {{ founder.item_approval_status|title }}</dd></div>
+                                <div><dt>Found location</dt><dd>{{ founder.location or 'Not provided' }}</dd></div>
+                                <div><dt>Contact</dt><dd>{{ founder.mobile_number or 'Not provided' }}</dd></div>
+                                <div><dt>Original item location / date</dt><dd>{{ founder.item_location or 'Not provided' }} · {{ founder.item_date or 'Not provided' }}</dd></div>
+                            </dl>
+                            <details class="verification-details">
+                                <summary>Submission details</summary>
+                                <p>{{ founder.proof_description or 'No description provided.' }}</p>
+                            </details>
+                            {% if founder.status in ('reported','pending') %}
+                                <div class="claim-actions">
+                                    <form action="{{ url_for('review_founder', founder_id=founder.founder_id, action='approve') }}" method="post">
+                                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                        <input type="hidden" name="founder_status" value="{{ founder_status }}">
+                                        <button class="button button-approve" type="submit">Approve</button>
+                                    </form>
+                                    <form action="{{ url_for('review_founder', founder_id=founder.founder_id, action='reject') }}" method="post" onsubmit="return confirm('Reject this found-item submission?');">
+                                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                        <input type="hidden" name="founder_status" value="{{ founder_status }}">
+                                        <button class="button button-reject" type="submit">Reject</button>
+                                    </form>
+                                </div>
+                            {% endif %}
+                        </article>
+                    {% endfor %}
+                </div>
+            {% else %}
+                <div class="empty-state"><h3>No found-item submissions</h3><p>Submissions will appear here for review.</p></div>
+            {% endif %}
+        </section>
+    </main>
 </body>
 </html>
