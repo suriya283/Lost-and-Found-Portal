@@ -17,6 +17,7 @@
             <h2>Login</h2>
 
             <form action="/signin" method="POST">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
 
                 <label>Username</label>
                 <input type="text" placeholder="Enter username" name="username" required>
@@ -26,7 +27,7 @@
                     {% if messages %}
                         {% for category, msg in messages %}
                             <div class="flash {{ category }}">
-                            {{ msg|safe }}
+                            {{ msg }}
                             </div>
                         {% endfor %}
                     {% endif %}
@@ -43,6 +44,7 @@
             <h2>Register</h2>
 
             <form action="/signup" method="POST">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <label>Name</label>
                 <input type="text" placeholder="Enter your Name" name="name" required >
 

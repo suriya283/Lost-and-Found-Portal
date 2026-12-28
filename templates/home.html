@@ -16,7 +16,55 @@
             </div>
         {% endif %}
     {% endwith %}
-    <div class="dashboard-header">
+    <div class="dashboard-shell{% if session.get('id') %} has-sidebar{% endif %}">
+    {% if session.get('id') %}
+        <button class="sidebar-toggle" type="button" aria-label="Open activity history" aria-expanded="false" aria-controls="user-activity-sidebar" onclick="toggleUserSidebar()">
+            <span aria-hidden="true"><i></i><i></i><i></i></span>
+        </button>
+        <div class="sidebar-overlay" id="sidebar-overlay" onclick="closeUserSidebar()" aria-hidden="true"></div>
+        <aside class="user-sidebar" id="user-activity-sidebar" aria-label="Your activity history" aria-hidden="true">
+            <div class="sidebar-heading">
+                <a class="sidebar-brand" href="#dashboard-home" onclick="showDashboardOverview()"><span aria-hidden="true">✦</span> Your activity</a>
+                <button class="sidebar-close" type="button" aria-label="Close activity history" onclick="closeUserSidebar()">×</button>
+            </div>
+            <button type="button" class="sidebar-dashboard-link" onclick="showDashboardOverview()">Dashboard overview</button>
+            {% set activity = namespace(entries=[]) %}
+            {% for report in user_reports %}
+                {% set report_status = 'Pending Review' %}{% set report_status_class = 'status-pending' %}
+                {% if report.lifecycle_status == 'removed' %}{% set report_status = 'Removed' %}{% set report_status_class = 'status-removed' %}
+                {% elif report.status in ('claimed','clamied') or report.lifecycle_status == 'resolved' %}{% set report_status = 'Claimed / Completed' %}{% set report_status_class = 'status-completed' %}
+                {% elif report.found_completion %}{% set report_status = 'Found / Completed' %}{% set report_status_class = 'status-completed' %}
+                {% elif report.approval_status == 'approved' %}{% set report_status = 'Approved' %}{% set report_status_class = 'status-approved' %}
+                {% elif report.approval_status == 'rejected' %}{% set report_status = 'Rejected' %}{% set report_status_class = 'status-rejected' %}{% endif %}
+                {% set _ = activity.entries.append({'id': 'report-' ~ report.report_id, 'kind': 'report', 'name': report.item_name, 'activity_type': (report.status|title if report.status else 'Item') ~ ' report', 'date': report.created_at, 'status': report_status, 'status_class': report_status_class, 'record': report}) %}
+            {% endfor %}
+            {% for claim in user_claims %}
+                {% set claim_status = claim.claim_status|title if claim.claim_status else 'Unknown' %}
+                {% set claim_status_class = 'status-pending' if claim.claim_status == 'pending' else ('status-approved' if claim.claim_status == 'approved' else ('status-rejected' if claim.claim_status == 'rejected' else 'status-pending')) %}
+                {% if claim.claim_status == 'approved' %}{% set claim_status = 'Claimed / Completed' %}{% endif %}
+                {% set _ = activity.entries.append({'id': 'claim-' ~ claim.claim_id, 'kind': 'claim', 'name': claim.item_name, 'activity_type': 'Claim submitted', 'date': claim.created_at, 'status': claim_status, 'status_class': claim_status_class, 'record': claim}) %}
+            {% endfor %}
+            {% for founder in user_founders %}
+                {% set founder_status = 'Pending Review' %}{% set founder_status_class = 'status-pending' %}
+                {% if founder.status in ('matched','returned','approved') %}{% set founder_status = 'Approved' %}{% set founder_status_class = 'status-approved' %}
+                {% elif founder.status == 'rejected' %}{% set founder_status = 'Rejected' %}{% set founder_status_class = 'status-rejected' %}{% endif %}
+                {% set _ = activity.entries.append({'id': 'founder-' ~ founder.founder_id, 'kind': 'founder', 'name': founder.item_name, 'activity_type': 'I Found This Item', 'date': founder.created_at, 'status': founder_status, 'status_class': founder_status_class, 'record': founder}) %}
+            {% endfor %}
+            <div class="activity-list" aria-label="Complete activity history">
+                {% for entry in activity.entries|sort(attribute='date', reverse=true) %}
+                    <button type="button" class="activity-entry" data-activity-id="{{ entry.id }}" onclick="selectActivity('{{ entry.id }}')" aria-controls="activity-detail-{{ entry.id }}">
+                        <span class="activity-entry-name">{{ entry.name }}</span>
+                        <span class="activity-entry-meta">{{ entry.activity_type }} · {{ entry.date }}</span>
+                        <span class="history-status {{ entry.status_class }}">{{ entry.status }}</span>
+                    </button>
+                {% else %}
+                    <p class="activity-empty">Your reports, claims, and found-item submissions will appear here.</p>
+                {% endfor %}
+            </div>
+        </aside>
+    {% endif %}
+    <main class="dashboard-main">
+    <div class="dashboard-header" id="dashboard-home">
         <h1>Lost & Found Portal</h1>
         <p>Find your lost belongings or help others recover theirs.</p>
     </div>
@@ -45,8 +93,9 @@
         >
         <select name="filter">
             <option value="">All Items</option>
-            <option value="lost">Lost Items</option>
-            <option value="found">Found Items</option>
+            <option value="lost" {% if request.args.get('filter') == 'lost' %}selected{% endif %}>Lost Items</option>
+            <option value="found" {% if request.args.get('filter') == 'found' %}selected{% endif %}>Found Items</option>
+            <option value="clamied" {% if request.args.get('filter') == 'clamied' %}selected{% endif %}>Claimed Items</option>
         </select>
         <button type="submit">Search</button>
     </form>
@@ -54,9 +103,68 @@
     <div class="top-right-nav">
         <a href="javascript:void(0)" id="link-lost" onclick="showform('lost')">Report Lost Item</a>
         <a href="javascript:void(0)" id="link-found" onclick="showform('found')">Report Found Item</a>
-        <a href="#" id="notification">🔔</a>
         <a href="{{ url_for('logout') }}">Logout</a>
     </div>
+
+    {% if session.get('id') %}
+        <section class="activity-detail-view" id="activity-detail-view" aria-live="polite" hidden>
+            <button type="button" class="detail-back-button" onclick="showDashboardOverview()">← Dashboard</button>
+            {% for report in user_reports %}
+                <article class="activity-detail-panel" id="activity-detail-report-{{ report.report_id }}" hidden>
+                    <p class="detail-eyebrow">{{ report.status|title if report.status else 'Item' }} report · Report #{{ report.report_id }}</p>
+                    <h2>{{ report.item_name }}</h2>
+                    <div class="detail-status-row">
+                        {% if report.lifecycle_status == 'removed' %}<span class="history-status status-removed">Removed</span>
+                        {% elif report.status in ('claimed','clamied') or report.lifecycle_status == 'resolved' %}<span class="history-status status-completed">Claimed / Completed</span>
+                        {% elif report.found_completion %}<span class="history-status status-completed">Found / Completed</span>
+                        {% elif report.approval_status == 'approved' %}<span class="history-status status-approved">Approved</span>
+                        {% elif report.approval_status == 'rejected' %}<span class="history-status status-rejected">Rejected</span>
+                        {% else %}<span class="history-status status-pending">Pending Review</span>{% endif %}
+                        {% if report.removal_request_status and report.removal_request_status != 'none' %}<span class="user-removal-status">Removal: {{ report.removal_request_status|title }}</span>{% endif %}
+                    </div>
+                    <div class="detail-information">
+                        <p><strong>Submitted</strong><span>{{ report.created_at }}</span></p>
+                        <p><strong>Location</strong><span>{{ report.location or 'Not provided' }}</span></p>
+                        <p><strong>Item date</strong><span>{{ report.date or 'Not provided' }}</span></p>
+                        <p><strong>Description</strong><span>{{ report.item_description or 'No description provided.' }}</span></p>
+                        {% if report.verification_description %}<p><strong>Verification details</strong><span>{{ report.verification_description }}</span></p>{% endif %}
+                    </div>
+                    {% if report.lifecycle_status == 'active' and report.removal_request_status != 'pending' %}<button type="button" class="removal-request-btn" onclick="openRemovalRequest({{ report.report_id }})">Request Removal</button>{% endif %}
+                    {% if report.lifecycle_status == 'active' and report.approval_status in ('pending','approved') %}<button type="button" class="edit-report-btn" onclick='openEditReport({{ report.report_id }}, {{ report.item_name|tojson }}, {{ report.item_description|tojson }}, {{ report.verification_description|tojson }}, {{ report.location|tojson }}, {{ report.date|tojson }}, {{ report.mobile_number|tojson }})'>Edit report</button>{% endif %}
+                </article>
+            {% endfor %}
+            {% for claim in user_claims %}
+                <article class="activity-detail-panel" id="activity-detail-claim-{{ claim.claim_id }}" hidden>
+                    <p class="detail-eyebrow">Claim submitted · Claim #{{ claim.claim_id }}</p><h2>{{ claim.item_name }}</h2>
+                    <div class="detail-status-row">
+                        {% if claim.claim_status == 'approved' %}<span class="history-status status-completed">Claimed / Completed</span>
+                        {% elif claim.claim_status == 'rejected' %}<span class="history-status status-rejected">Rejected</span>
+                        {% else %}<span class="history-status status-pending">Pending Review</span>{% endif %}
+                    </div>
+                    <div class="detail-information">
+                        <p><strong>Submitted</strong><span>{{ claim.created_at }}</span></p><p><strong>Item type</strong><span>{{ claim.item_status|title if claim.item_status else 'Unknown' }}</span></p>
+                        <p><strong>Location</strong><span>{{ claim.item_location or 'Not provided' }}</span></p><p><strong>Item ID</strong><span>{{ claim.item_id }}</span></p>
+                        <p><strong>Review</strong><span>{% if claim.claim_status == 'approved' %}Your claim was approved and the item is marked completed.{% elif claim.claim_status == 'rejected' %}Your claim was rejected.{% else %}Your claim is awaiting administrator review.{% endif %}</span></p>
+                    </div>
+                </article>
+            {% endfor %}
+            {% for founder in user_founders %}
+                <article class="activity-detail-panel" id="activity-detail-founder-{{ founder.founder_id }}" hidden>
+                    <p class="detail-eyebrow">I Found This Item · Submission #{{ founder.founder_id }}</p><h2>{{ founder.item_name }}</h2>
+                    <div class="detail-status-row">
+                        {% if founder.status in ('matched','returned','approved') %}<span class="history-status status-approved">Approved</span>
+                        {% elif founder.status == 'rejected' %}<span class="history-status status-rejected">Rejected</span>
+                        {% else %}<span class="history-status status-pending">Pending Review</span>{% endif %}
+                    </div>
+                    <div class="detail-information">
+                        <p><strong>Submitted</strong><span>{{ founder.created_at }}</span></p><p><strong>Found location</strong><span>{{ founder.location or 'Not provided' }}</span></p>
+                        <p><strong>Related report type</strong><span>{{ founder.item_status|title if founder.item_status else 'Lost' }}</span></p>
+                        <p><strong>Review</strong><span>{% if founder.status in ('matched','returned','approved') %}Your submission was approved and the related lost-item listing is no longer public.{% elif founder.status == 'rejected' %}Your submission was rejected. You may submit again for this item.{% else %}Your submission is awaiting administrator review.{% endif %}</span></p>
+                    </div>
+                </article>
+            {% endfor %}
+        </section>
+    {% endif %}
 
     <!-- Classic Card Wrapper (Hidden by default) -->
     <div id="form-card" class="classic-card" style="display: none;">
@@ -67,6 +175,7 @@
             <p class="form-subtitle">Please provide detailed information to help locate your item.</p>
 
             <form action="/report" method="POST" enctype="multipart/form-data">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <div class="input-group">
                     <label for="item_name">Item name</label>
                     <input id="item_name" type="text" name="item_name" placeholder="e.g., Keys, Smartphone" required>
@@ -77,7 +186,7 @@
                 </div>
                 <div class="input-group">
                     <label for="lost_verification_description">Description(Only visible to administrator to verify not public)</label>
-                    <textarea id="lost_verification_description" name="verfication_description" placeholder="Enter the secret information about the item to verify by administration" required></textarea>
+                    <textarea id="lost_verification_description" name="verification_description" placeholder="Enter the secret information about the item to verify by administration" required></textarea>
                 </div>
                 <div class="input-group">
                     <label for="lost_location">Lost location</label>
@@ -109,6 +218,7 @@
             <p class="form-subtitle">Help return a discovered item back to its rightful owner.</p>
 
             <form action="/report" method="POST" enctype="multipart/form-data">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <input type="hidden" name="form_type" value="found">
 
                 <div class="input-group">
@@ -155,27 +265,25 @@
         <div class="item-display-card">
 
             <div class="item-card-details">
+                {% if item.image_location %}
+                    <img src="{{ url_for('static', filename=item.image_location) }}"
+                         class="item-thumbnail"
+                         alt="{{ item.item_name }}"
+                         onerror="this.remove()">
+                {% endif %}
                 <div class="item-header-row">
-                    {% if item.image_location %}
-                        <img src="{{ url_for('static', filename=item.image_location) }}"
-                             class="item-thumbnail"
-                             alt="{{ item.item_name }}">
-                    {% endif %}
                     <div class="item-title-section">
                         <h3 class="item-display-name">
                             {{ item.item_name }}
                         </h3>
-
-                        <span class="status-badge
-                            {% if item.status == 'lost' %}
-                                badge-lost
-                            {% else %}
-                                badge-found
-                            {% endif %}
-                        ">{{ item.status|title }}
-                        </span>
                     </div>
-
+                    {% if item.status == 'clamied' %}
+                        <span class="status-badge badge-claimed">Claimed</span>
+                    {% else %}
+                        <span class="status-badge {% if item.status == 'lost' %}badge-lost{% else %}badge-found{% endif %}">
+                            {{ item.status|title }}
+                        </span>
+                    {% endif %}
                 </div>
 
                 <p class="item-display-desc">
@@ -193,18 +301,24 @@
                     </div>
                 </div>
             </div>
-            {% if session["id"] != item.user_id %}
-                <button
-                    type="button"
-                    class="claim-btn"
-                    onclick='openPopup({{ item.id|tojson }}, {{ item.item_name|tojson }},{{item.status|tojson}})'>
-                        {%if item.status=="found"%}
-                            Claim Item
-                        {%else%}
-                            I Found This Item
-                        {%endif%}
-                </button>
-            {%endif%}
+            {% if session.get("id") and session.get("id") != item.user_id and item.status in ("lost", "found") %}
+                {% if item.status == 'lost' %}
+                    {% set founder_state = namespace(pending=false, approved=false) %}
+                    {% for founder in user_founders if founder.item_id == item.id %}
+                        {% if founder.status in ('reported','pending') %}{% set founder_state.pending = true %}{% endif %}
+                        {% if founder.status in ('matched','returned','approved') %}{% set founder_state.approved = true %}{% endif %}
+                    {% endfor %}
+                    {% if not founder_state.pending and not founder_state.approved %}
+                        <button type="button" class="claim-btn" onclick='openPopup({{ item.id|tojson }}, {{ item.item_name|tojson }},{{item.status|tojson}})'>I Found This Item</button>
+                    {% elif founder_state.pending %}
+                        <span class="founder-status-inline status-pending">Pending Review</span>
+                    {% elif founder_state.approved %}
+                        <span class="founder-status-inline status-approved">Approved</span>
+                    {% endif %}
+                {% else %}
+                    <button type="button" class="claim-btn" onclick='openPopup({{ item.id|tojson }}, {{ item.item_name|tojson }},{{item.status|tojson}})'>Claim Item</button>
+                {% endif %}
+            {% endif %}
         </div>
         {% endfor %}
     </div>
@@ -215,16 +329,22 @@
         <h2>Claim Item</h2>
         <p id="claimItemName"></p>
 
-        <form action="/claim" method="POST">
+        <form action="/claim" method="POST" enctype="multipart/form-data">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <input type="hidden" name="item_id" id="claimItemId">
             <div class="input-group">
                 <label for="claim_description">Why do you believe this item is yours? to verify by administration</label>
                 <textarea
                     id="claim_description"
                     name="proof"
+                    maxlength="500"
                     placeholder="Mention identifying details, purchase date, unique marks, contents, or any proof of ownership...."
                     required
                 ></textarea>
+            </div>
+            <div class="input-group">
+                <label for="claim_proof_file">Proof document or image (optional, up to 8 MB)</label>
+                <input id="claim_proof_file" name="proof_file" type="file" accept=".png,.jpg,.jpeg,.gif,.webp,.pdf,image/png,image/jpeg,image/gif,image/webp,application/pdf">
             </div>
             <div class="claim-actions">
                 <button type="button" class="btn-classic-close" onclick="closeClaimPopup()">Cancel</button>
@@ -237,6 +357,7 @@
     <div class="popup-content">
         <p id="foundItemName"></p>
         <form action="/founder" method="post" enctype="multipart/form-data">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <input type="hidden" name="item_id" id="foundItemId">
             <div class="input-group">
                 <label for="founder-number">Mobile Number</label>
@@ -257,7 +378,127 @@
     </div>
 
 </div>
+
+<!-- Edit Report Popup -->
+<div class="popup" id="edit-report-popup" style="display: none;">
+    <div class="popup-content">
+        <h2>Edit Report</h2>
+        <form id="edit-report-form" action="/report" method="POST" enctype="multipart/form-data">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="report_id" id="editReportId">
+            <div class="input-group">
+                <label for="edit_item_name">Item name</label>
+                <input id="edit_item_name" type="text" name="item_name" placeholder="e.g., Keys, Smartphone" required>
+            </div>
+            <div class="input-group">
+                <label for="edit_description">Description</label>
+                <textarea id="edit_description" name="description" placeholder="Color, brand, and other information"></textarea>
+            </div>
+            <div class="input-group">
+                <label for="edit_verification_description">Description(Only visible to administrator to verify not public)</label>
+                <textarea id="edit_verification_description" name="verification_description" placeholder="Enter the secret information about the item to verify by administration" required></textarea>
+            </div>
+            <div class="input-group">
+                <label for="edit_location">Lost location</label>
+                <input id="edit_location" type="text" name="location" placeholder="Where did you last see it?" required>
+            </div>
+            <div class="input-group">
+                <label for="edit_date">Lost date</label>
+                <input id="edit_date" type="date" name="date" required>
+            </div>
+            <div class="input-group">
+                <label for="edit_mobile_number">Mobile number</label>
+                <input id="edit_mobile_number" type="number" name="mobile_number" placeholder="Contact number" required>
+            </div>
+            <div class="input-group">
+                <label for="edit_image">Replacement image (optional)</label>
+                <input id="edit_image" type="file" name="image" accept=".png,.jpg,.jpeg,.gif,.webp,image/png,image/jpeg,image/gif,image/webp">
+            </div>
+            <div class="form-buttons">
+                <button type="button" class="btn-classic-close" onclick="closeEditReportPopup()">Cancel</button>
+                <button type="submit" class="btn-classic-gradient">Update Report</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- Removal Request Popup -->
+<div class="popup" id="removal-request-popup" style="display: none;">
+    <div class="popup-content">
+        <h2>Request Removal</h2>
+        <form id="removal-request-form" method="POST">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <div class="input-group">
+                <label for="removal_reason">Reason</label>
+                <textarea id="removal_reason" name="reason" maxlength="2000" required placeholder="Explain why this report should be removed"></textarea>
+            </div>
+            <div class="form-buttons">
+                <button type="button" class="btn-classic-close" onclick="closeRemovalRequest()">Cancel</button>
+                <button type="submit" class="btn-classic-gradient">Submit Request</button>
+            </div>
+        </form>
+    </div>
+</div>
+    </main>
+    </div>
+
 <script>
+    function setUserSidebarOpen(isOpen) {
+        const sidebar = document.getElementById("user-activity-sidebar");
+        const overlay = document.getElementById("sidebar-overlay");
+        const toggle = document.querySelector(".sidebar-toggle");
+        if (!sidebar || !toggle) return;
+        sidebar.classList.toggle("is-open", isOpen);
+        sidebar.setAttribute("aria-hidden", String(!isOpen));
+        if (overlay) overlay.classList.toggle("is-open", isOpen && window.matchMedia("(max-width: 700px)").matches);
+        toggle.setAttribute("aria-expanded", String(isOpen));
+        toggle.setAttribute("aria-label", isOpen ? "Close activity history" : "Open activity history");
+        document.body.classList.toggle("sidebar-open", isOpen && window.matchMedia("(max-width: 700px)").matches);
+    }
+
+    function toggleUserSidebar() {
+        const toggle = document.querySelector(".sidebar-toggle");
+        setUserSidebarOpen(toggle && toggle.getAttribute("aria-expanded") !== "true");
+    }
+
+    function closeUserSidebar() {
+        setUserSidebarOpen(false);
+    }
+
+    function selectActivity(activityId) {
+        const detailView = document.getElementById("activity-detail-view");
+        const main = document.querySelector(".dashboard-main");
+        const selectedPanel = document.getElementById(`activity-detail-${activityId}`);
+        if (!detailView || !main || !selectedPanel) return;
+        document.querySelectorAll(".activity-detail-panel").forEach((panel) => { panel.hidden = true; });
+        selectedPanel.hidden = false;
+        detailView.hidden = false;
+        main.classList.add("activity-selected");
+        document.querySelectorAll(".activity-entry").forEach((entry) => {
+            const isSelected = entry.dataset.activityId === activityId;
+            entry.classList.toggle("is-selected", isSelected);
+            entry.setAttribute("aria-current", isSelected ? "true" : "false");
+        });
+        if (window.matchMedia("(max-width: 700px)").matches) closeUserSidebar();
+    }
+
+    function showDashboardOverview() {
+        const detailView = document.getElementById("activity-detail-view");
+        const main = document.querySelector(".dashboard-main");
+        if (detailView) detailView.hidden = true;
+        if (main) main.classList.remove("activity-selected");
+        document.querySelectorAll(".activity-detail-panel").forEach((panel) => { panel.hidden = true; });
+        document.querySelectorAll(".activity-entry").forEach((entry) => {
+            entry.classList.remove("is-selected");
+            entry.removeAttribute("aria-current");
+        });
+        closeUserSidebar();
+    }
+
+    document.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") closeUserSidebar();
+    });
+
     function setHomeContentVisible(isVisible) {
         const displayValue = isVisible ? "" : "none";
         const searchForm = document.querySelector(".search-form");
@@ -324,6 +565,34 @@
         document.getElementById("item-location").value = "";
         document.getElementById("item-description").value = "";
         document.getElementById("item-image").value = "";
+    }
+
+    function openEditReport(reportId, itemName, itemDescription, verificationDescription, location, date, mobileNumber) {
+        document.getElementById("editReportId").value = reportId;
+        document.getElementById("edit-report-form").action = `/reports/${reportId}/edit`;
+        document.getElementById("edit_item_name").value = itemName;
+        document.getElementById("edit_description").value = itemDescription;
+        document.getElementById("edit_verification_description").value = verificationDescription;
+        document.getElementById("edit_location").value = location;
+        document.getElementById("edit_date").value = date;
+        document.getElementById("edit_mobile_number").value = mobileNumber;
+
+        document.getElementById("edit-report-popup").style.display = "flex";
+    }
+
+    function closeEditReportPopup() {
+        document.getElementById("edit-report-popup").style.display = "none";
+        document.getElementById("edit-report-form").reset();
+    }
+
+    function openRemovalRequest(reportId) {
+        document.getElementById("removal-request-form").action = `/reports/${reportId}/removal-request`;
+        document.getElementById("removal-request-popup").style.display = "flex";
+    }
+
+    function closeRemovalRequest() {
+        document.getElementById("removal-request-popup").style.display = "none";
+        document.getElementById("removal_reason").value = "";
     }
 </script>
 </body>
